@@ -8,6 +8,7 @@ export async function createAbkTagReader(trees) {
   let lastTime = -1;
   let lastSeen = 0;
   let lastTag = null;
+  let scanPass = 0;
 
   function read(video) {
     if (!context || video.readyState < 2 || !video.videoWidth || !video.videoHeight ||
@@ -25,7 +26,10 @@ export async function createAbkTagReader(trees) {
     lastSeen = now;
     lastTag = null;
 
-    const scale = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
+    // Small, angled codes lose their module pattern at preview resolution.
+    // Try one finer frame in three while searching, then keep the working scale.
+    const maxEdge = scanPass === 1 ? 1280 : 768;
+    const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
     const width = Math.max(1, Math.round(video.videoWidth * scale));
     const height = Math.max(1, Math.round(video.videoHeight * scale));
     if (canvas.width !== width) canvas.width = width;
@@ -33,14 +37,19 @@ export async function createAbkTagReader(trees) {
     context.drawImage(video, 0, 0, width, height);
     const pixels = context.getImageData(0, 0, width, height);
     const code = decode(pixels.data, width, height, {inversionAttempts: 'dontInvert'});
-    if (!code || !tags.has(code.data)) return null;
-    const center = markerCenter(code.location, width, height);
-    if (center) lastTag = {id: tags.get(code.data), ...center};
+    const center = code && tags.has(code.data) && markerCenter(code.location, width, height);
+    if (!center) {
+      scanPass = (scanPass + 1) % 3;
+      return null;
+    }
+    if (scanPass === 2) scanPass = 0;
+    lastTag = {id: tags.get(code.data), ...center};
     return lastTag;
   }
 
   function reset() {
     canvas.width = canvas.height = 0;
+    scanPass = 0;
     lastVideo = null;
     lastTime = -1;
     lastTag = null;

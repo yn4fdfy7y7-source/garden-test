@@ -38,6 +38,12 @@
 #abkSensorDetails {margin:12px 0;color:var(--green);font-size:14px}
 #abkSensorDetails summary {cursor:pointer}
 #abkSensorInfo {line-height:1.5;margin:8px 0}
+.abk-field-help {margin:14px 0;color:var(--green);font-size:14px}
+.abk-field-help summary {cursor:pointer}
+.abk-field-help p {line-height:1.45;margin:8px 0}
+.abk-field-help a {color:inherit;text-underline-offset:3px}
+#abkFieldReport {display:block;width:100%;margin-top:8px;padding:8px;font:inherit}
+#abkWifiZone {margin:10px 0}
 #abkSetupPicker:not(:empty),#abkLivePicker:not(:empty) {margin-top:14px}
 @media (max-height:500px) and (orientation:landscape) {
   #abkFieldPage .heading {margin-bottom:6px}

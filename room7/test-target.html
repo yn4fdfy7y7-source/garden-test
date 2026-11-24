@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Проверка метки · Сад рядом</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:20px;background:#f5f4ed;color:#193f33;font:16px/1.45 system-ui,sans-serif}
+main{max-width:620px;margin:auto}h1{margin:0;font-size:clamp(26px,5vw,40px)}p{margin:8px 0 16px}
+label{font-weight:600}select{display:block;width:100%;margin:4px 0 10px;padding:10px;border:1px solid #93a494;border-radius:9px;background:white;color:inherit;font:inherit}
+#symbol{width:min(100%,56vh,440px);aspect-ratio:1;margin:0 auto;background:white url(test-targets.png) 66.666667% 66.666667% / 400% 400% no-repeat;image-rendering:pixelated}
+a{color:inherit;text-underline-offset:3px}nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px}
+</style></head>
+<body><main><h1>Метка для проверки камеры</h1>
+<p>Оставьте эту страницу на компьютере. На телефоне включите камеру сайта и наведите её на квадрат целиком.</p>
+<label for="target">Показать на экране</label><select id="target" disabled><option>2 этаж · Кабинет 5 · Осина</option></select>
+<div id="symbol" role="img" aria-label="Метка «Осина»"></div>
+<nav><a id="phone" href="./#abk-camera-2-r11">Камера на телефоне</a><a href="../room/downloads/abk-tree-tags.pdf">Все метки для печати · PDF</a></nav>
+<p id="status" role="status"></p>
+</main>
+<script type="module">
+const select = document.getElementById('target');
+const symbol = document.getElementById('symbol');
+const phone = document.getElementById('phone');
+// Tile order follows the two labels per page in the printed ABK sheet.
+const tiles = ['t01','t02','t03','t04','t05','t06','t07','t08','t09','t10','t11','t12','t13','t14','door_201_closed','window_2_frame'];
+async function read(path) {
+  const result = await fetch(path);
+  if (!result.ok) throw new Error();
+  return result.json();
+}
+try {
+  const [trees,plan] = await Promise.all([read('../room/building-trees.json?v=7'),read('../room/plan.json')]);
+  const rooms = new Map(plan.rooms.map(room => [room.id,room.name]));
+  const options = tiles.map(id => {
+    const tree = trees.find(item => item.id === id);
+    return new Option(tree.floor+' этаж · '+rooms.get(tree.room)+' · '+tree.name,id);
+  });
+  select.replaceChildren(...options);
+  const initial = new URL(location.href).searchParams.get('tree');
+  select.value = tiles.includes(initial) ? initial : 't11';
+  function display() {
+    const index = tiles.indexOf(select.value);
+    const tree = trees.find(item => item.id === select.value);
+    symbol.style.backgroundPosition = (index%4*100/3)+'% '+(Math.floor(index/4)*100/3)+'%';
+    symbol.setAttribute('aria-label','Метка «'+tree.name+'»');
+    phone.href='./#abk-camera-'+tree.floor+'-'+tree.room;
+  }
+  display();
+  select.disabled=false;
+  select.onchange=display;
+} catch {
+  document.getElementById('status').textContent='Доступна метка «Осина». Для остальных откройте PDF или обновите страницу.';
+}
+</script></body></html>

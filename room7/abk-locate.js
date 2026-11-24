@@ -1,3 +1,5 @@
+import {viewpoints} from './abk-viewpoints.js';
+
 // The floor drawing uses millimetres, with positive Y upwards.
 const svgNS = 'http://www.w3.org/2000/svg';
 const PLAN_DATA = new URL('../room/plan.json', import.meta.url);
@@ -114,7 +116,9 @@ export function createPlanPicker(container, {floor: initialFloor = '1', roomId =
     <div class="abkl-tools"><div class="abkl-floors" role="group" aria-label="Этаж">
       <button type="button" class="abkl-floor" data-floor="1">1 этаж</button>
       <button type="button" class="abkl-floor" data-floor="2">2 этаж</button>
-    </div><label class="abkl-zoom">Увеличить план<select class="abkl-room" aria-label="Увеличить помещение"></select></label></div>
+    </div><label class="abkl-zoom">Помещение<select class="abkl-room" aria-label="Выберите кабинет или холл"></select></label></div>
+    <div class="abkl-viewpoint" hidden><p class="abkl-viewpoint-stand"></p><p class="abkl-viewpoint-aim"></p>
+      <button type="button" class="abkl-use-viewpoint">Я у этой двери</button></div>
     <p class="abkl-status" role="status" aria-live="polite"></p>
     <button type="button" class="abkl-hit" aria-label="Выбрать точку на плане" hidden></button>
     <p class="abkl-key" hidden><span><i aria-hidden="true"></i>Дерево</span><span>AP — точка Wi-Fi</span></p>
@@ -126,16 +130,16 @@ export function createPlanPicker(container, {floor: initialFloor = '1', roomId =
   const get = cls => panel.querySelector('.abkl-' + cls);
   const map = get('hit'), status = get('status'), select = get('room');
   let plan, trees, eligible = [], room = null, origin = null, aim = null, cursor = null;
-  let roomTrees = [], visibleTrees = [];
+  let roomTrees = [], visibleTrees = [], activeViewpoint = null;
   let level = String(initialFloor) === '2' ? '2' : '1';
   let zoom = '', requestedRoom = roomId, loaded = false, disposed = false;
 
   function selection() {
     if (!origin || !aim || !visibleTrees.length) return null;
     return {floor: level, roomId: room.id, roomName: room.name, origin: {...origin}, aim: {...aim},
-      trees: roomTrees, visibleTrees};
+      trees: roomTrees, visibleTrees, guide:activeViewpoint?.guide, guideAim:activeViewpoint?.guideAim};
   }
-  function resetState() { origin = null; aim = null; room = null; cursor = null; roomTrees = []; visibleTrees = []; }
+  function resetState() { activeViewpoint = null; origin = null; aim = null; room = null; cursor = null; roomTrees = []; visibleTrees = []; }
   function currentBox() { return floorBox(plan.floors[level], eligible.find(r => r.id === zoom)); }
   function paint() {
     if (!loaded) return;
@@ -149,18 +153,24 @@ export function createPlanPicker(container, {floor: initialFloor = '1', roomId =
     for (const button of panel.querySelectorAll('.abkl-floor')) button.setAttribute('aria-pressed', String(button.dataset.floor === level));
     select.disabled = !loaded; map.hidden = !loaded; get('key').hidden = !loaded;
     get('origin-reset').hidden = !origin; get('aim-reset').hidden = !aim;
-    let step = '1. Отметьте на плане место, где вы стоите.';
+    const preset = loaded && viewpoints[zoom];
+    get('viewpoint').hidden = !preset || !!origin;
+    if (preset && !origin) {
+      get('viewpoint-stand').textContent = preset.stand;
+      get('viewpoint-aim').textContent = preset.guideAim;
+    }
+    let step = 'Выберите помещение, чтобы начать у двери, или отметьте на плане место, где вы стоите.';
     if (zoom && !origin) {
       const focusedRoom = eligible.find(r => r.id === zoom);
       const names = trees.filter(t => t.floor === level && t.room === zoom).map(t => t.name);
-      step = focusedRoom.name + ' · ' + names.join(', ') + '. ' + step;
+      step = focusedRoom.name + ' · ' + names.join(', ') + '. Если к двери не подойти, отметьте своё место на плане.';
     }
     if (origin && !visibleTrees.length) {
       step = room.name + '. Деревья отсюда скрыты за стеной. Перейдите ближе к одной из меток и отметьте новое место.';
     } else if (origin) {
       const names = visibleTrees.map(tree => tree.name).join(', ');
       step = aim
-        ? room.name + ' · ' + names + '. Место и ориентир отмечены. Направьте телефон на выбранный ориентир.'
+        ? room.name + ' · ' + names + '. Место и ориентир отмечены. ' + (activeViewpoint?.guideAim || 'Направьте телефон на выбранный ориентир.')
         : '2. ' + room.name + ' · ' + names + '. Отметьте стену, угол или дверной проём, который видите.';
     }
     status.textContent = message || (loaded ? step : 'Загружаем планы этажей…');
@@ -175,23 +185,38 @@ export function createPlanPicker(container, {floor: initialFloor = '1', roomId =
       eligible = plan.rooms.filter(r => r.floor === level && floorTrees.some(t => t.room === r.id));
       onFloorPoints(level, floorTrees, eligible);
       const sorted = [...eligible].sort((a,b) => a.name.localeCompare(b.name,'ru',{numeric:true}));
-      select.replaceChildren(new Option('Весь этаж',''), ...sorted.map(r => new Option(r.name, r.id)));
+      select.replaceChildren(new Option('Весь этаж',''), ...sorted.map(r => new Option(r.id === 'r6' ? 'Холл у архива' : r.name, r.id)));
       zoom = eligible.some(r => r.id === requestedRoom) ? requestedRoom : '';
       select.value = zoom;
     }
     update();
   }
+  function setOrigin(p, selected) {
+    room = selected; origin = {...p}; cursor = {...p}; aim = null; activeViewpoint = null;
+    roomTrees = trees.filter(tree => tree.floor === level && tree.room === room.id);
+    visibleTrees = roomTrees.filter(tree => unobstructedRoomLine(origin, tree, room.poly));
+  }
+  function useViewpoint() {
+    const selected = eligible.find(r => r.id === zoom), preset = viewpoints[zoom];
+    if (!selected || !preset) return;
+    if (!inside(preset.origin,selected.poly) || nearestWall(preset.aim,selected.poly).distance > 2 ||
+        !unobstructedRoomLine(preset.origin,preset.aim,selected.poly)) {
+      update('Для этого места отметьте своё положение и ориентир на плане.'); return;
+    }
+    setOrigin(preset.origin,selected);
+    if (visibleTrees.length) {activeViewpoint = preset; aim = {...preset.aim}; cursor = {...aim};}
+    update();
+  }
+  get('use-viewpoint').onclick = useViewpoint;
   function place(p) {
     if (!loaded) return;
     if (!origin || !visibleTrees.length) {
       const selected = eligible.find(r => (!zoom || r.id === zoom) && inside(p,r.poly) && nearestWall(p,r.poly).distance > 1);
       if (!selected) { update(origin ? '' : 'Выберите своё место внутри подсвеченного кабинета или холла.'); return; }
-      origin = p; room = selected; cursor = {...p};
-      roomTrees = trees.filter(tree => tree.floor === level && tree.room === room.id);
-      visibleTrees = roomTrees.filter(tree => unobstructedRoomLine(origin, tree, room.poly));
+      setOrigin(p,selected);
       update(); return;
     }
-    aim = null;
+    aim = null; activeViewpoint = null;
     const wall = nearestWall(p, room.poly), box = currentBox();
     const tolerance = Math.min(750, Math.max(120, (box.x1 - box.x0) / map.clientWidth * 14));
     if (wall.distance > tolerance) { update(room.name + '. Коснитесь на плане видимой стены, угла или дверного проёма.'); return; }
@@ -207,7 +232,7 @@ export function createPlanPicker(container, {floor: initialFloor = '1', roomId =
     cursor = null; update();
   };
   get('origin-reset').onclick = () => {resetState(); update(); map.focus();};
-  get('aim-reset').onclick = () => {aim = null; cursor = {...origin}; update(); map.focus();};
+  get('aim-reset').onclick = () => {aim = null; activeViewpoint = null; cursor = {...origin}; update(); map.focus();};
   map.onclick = event => {
     if (!loaded) return;
     if (!event.detail) { place({...cursor}); return; }

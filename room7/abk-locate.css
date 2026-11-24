@@ -33,3 +33,8 @@
 @media (max-width:760px) {
   #abkSetupPanel #abkStartCamera {scroll-margin-block-end:calc(80px + env(safe-area-inset-bottom))}
 }
+
+.abkl-viewpoint{margin:10px 0;padding:12px;border:1px solid var(--line,#cedad4);border-radius:12px;background:var(--soft,#edf3e9)}
+.abkl-viewpoint p{margin:0 0 7px;font-size:14px;line-height:1.4}
+.abkl-viewpoint-stand{font-weight:600}
+.abkl-use-viewpoint{min-height:44px;padding:8px 14px;border:0;border-radius:9px;background:var(--green,#265442);color:white;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
