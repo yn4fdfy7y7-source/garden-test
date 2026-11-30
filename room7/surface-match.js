@@ -26,7 +26,7 @@ function area(poly) {
   return Math.abs(sum)/2;
 }
 
-function supported(poly, points, x, y) {
+function supported(poly, points, x, y, margin) {
   if (points.filter(p=>Math.hypot(p.x-x,p.y-y)<115).length<3) return false;
   let inside=true,nearest=Infinity;
   for(let i=0;i<poly.length;i++){
@@ -35,7 +35,10 @@ function supported(poly, points, x, y) {
     const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));
     nearest=Math.min(nearest,Math.hypot(x-a.x-t*dx,y-a.y-t*dy));
   }
-  return inside||nearest<=25;
+  if (inside || nearest<=25) return true;
+  // Manually isolated wall planes can include a blank label position just
+  // outside their feature hull. Require stronger, spread-out support there.
+  return nearest<=margin && points.length>=24 && area(poly)>=3200;
 }
 
 function mapPoint(h,x,y) {
@@ -79,7 +82,7 @@ function fitPlane(cv,reference,scene,matches) {
     if(area(shape)<1750 || area(hull(bb))<600) return [];
     const found=[];
     for(const [id,[x,y]] of Object.entries(reference.labels)) {
-      if(!supported(shape,aa,x,y))continue;
+      if(!supported(shape,aa,x,y,reference.margin))continue;
       const p=pointOnPlane(matrix.data64F,x,y);
       if(p && p.x>0 && p.x<scene.w && p.y>0 && p.y<scene.h) {
         found.push({id,x:p.x/scene.w,y:p.y/scene.h,distanceM:null,inliers:distinct.size});
@@ -99,7 +102,8 @@ export function createSurfaceMatcher(cv, models, kernel, base) {
     const descriptors=decode(entry.descriptors),coords=decode(entry.coordinates);
     const n=descriptors.length/32;
     if(!Number.isInteger(n) || n<14 || n>1500 || coords.length!==4*n) continue;
-    references.push({xy:new Uint16Array(coords.buffer),descriptors,labels:entry.labels,n,offset:total});
+    const margin=Number.isFinite(entry.supportMarginPx) ? Math.min(95,entry.supportMarginPx) : 25;
+    references.push({xy:new Uint16Array(coords.buffer),descriptors,labels:entry.labels,n,offset:total,margin});
     total+=n;
   }
   if(!total) return ()=>[];

@@ -1,15 +1,22 @@
-import { createPlanPicker } from './abk-locate.js?v=field4';
+import { createPlanPicker } from './abk-locate.js?v=wall1';
+import { createPhotoReader } from './abk-photo-reader.js?v=wall1';
 import { readPlanOrientationSample, rearCameraOrientation, calibratePlanYaw, projectPlanPoint } from './abk-direction.js?v=aim2';
 
 const el = id => document.getElementById(id);
 const setup = el('abkSetupPanel');
 const live = el('abkLivePanel');
 const start = el('abkStartCamera');
+const planIntro = el('abkFieldIntro').textContent;
 const fix = el('abkSetBearing');
 const labels = el('abkFieldLabels');
 const card = el('abkPlantCard');
 let method = 'plan';
 let level = '1';
+let focusedRoom = '', floorCatalogue = new Map();
+const photoAreas = {
+  '1':{id:'r6',name:'Холл у архива',hint:'«Вяз» — на стене за зелёными стульями. «Ольха» — на боковой стенке у мойки возле санузла. Держите телефон так, чтобы в кадр попал угол стены.'},
+  '2':{id:'r11',name:'Кабинет № 5',hint:'«Осина» — на стене за рабочими столами. «Пихта» — на стене над мойкой справа от проёма. Захватите в кадр проём и часть стены.'}
+};
 let picker, session, tagData;
 let lastCameraMessage = '';
 const wifiEnabled = document.querySelector('meta[name="abk-wifi-zone"]')?.content === '/api/wifi-zone';
@@ -79,10 +86,11 @@ function showCard(tree) {
   if (!s || !liveVideo() || card.open) return;
   tick();
   if (!s.visible.has(tree.id)) return;
-  openPlantCard(tree, s.tagMap?.rooms.get(tree.room) || s.selection?.roomName);
+  openPlantCard(tree, floorCatalogue.get(tree.id)?.roomName || s.tagMap?.rooms.get(tree.room) || s.selection?.roomName);
 }
 function renderFixedPoints(floor, trees, rooms) {
   const names = new Map(rooms.map(room => [room.id, room.name]));
+  floorCatalogue = new Map(trees.map(tree => [tree.id,{tree,roomName:names.get(tree.room)}]));
   el('abkFixedNames').replaceChildren(...trees.map(tree => {
     const room = names.get(tree.room);
     const button = document.createElement('button');
@@ -136,6 +144,51 @@ function viewSize() {
   return {videoWidth:camera.video.videoWidth,videoHeight:camera.video.videoHeight,
     viewportWidth:view.clientWidth,viewportHeight:view.clientHeight};
 }
+function photoArea() {
+  const area=photoAreas[level];
+  return area && (!focusedRoom || focusedRoom===area.id) ? area : null;
+}
+function photoHint(s) {
+  const area=photoArea();
+  if (!area) return '';
+  if (s.photo?.state==='error') return 'Не удалось загрузить распознавание по фото. Можно повторить загрузку или выбрать место на плане.';
+  if (s.photo?.state==='loading') return 'Загружаем ориентиры по фото · '+area.name+'.';
+  return area.name+' · '+area.hint;
+}
+function updatePhotoScope(s) {
+  const area=photoArea();
+  if (s.photo && s.photo.room!==area?.id) {
+    s.photo.stop();s.photo=null;
+    removeLabels();s.lastPhoto='';
+  }
+}
+function projectImageHit(tree, hit) {
+  const {videoWidth:vw,videoHeight:vh,viewportWidth:w,viewportHeight:h}=viewSize();
+  const scale=Math.min(w/vw,h/vh);
+  return {tree,x:.5+(hit.x-.5)*vw*scale/w,y:.5+(hit.y-.5)*vh*scale/h};
+}
+function readPhotos(s, now) {
+  const area=photoArea();
+  if (!area) return false;
+  if (!s.photo) s.photo=createPhotoReader(area.id);
+  const hits=s.photo.update(camera.video,now);
+  el('abkRetryPhoto').hidden=s.photo.state!=='error';
+  const points=[];
+  for (const hit of hits) {
+    const tree=floorCatalogue.get(hit.id)?.tree;
+    if (tree?.floor===level && tree.room===area.id) points.push(projectImageHit(tree,hit));
+  }
+  if (!points.length) return false;
+  if (s.selection && s.yaw===null) {
+    const orientation=rearCameraOrientation(s.angles,screenAngle());
+    fix.disabled=!s.sensorAllowed || !Number.isFinite(orientation?.bearingDeg) ||
+      Math.abs(orientation.pitchDeg)>=65 || now-s.orientationAt>SENSOR_IDLE_MS;
+  }
+  draw(points);
+  s.lastPhoto=points.map(p=>p.tree.name).join(', ');
+  say(el('abkLiveStatus'),'По фото · '+level+' этаж · '+area.name+'. Коснитесь названия в кадре.');
+  return true;
+}
 function turnHint(s, orientation) {
   if (!Number.isFinite(orientation.bearingDeg) || Math.abs(orientation.pitchDeg) > 40)
     return 'Наведите камеру на стену на высоте телефона.';
@@ -173,7 +226,7 @@ function drawPlan(s) {
     removeLabels();fix.disabled=true;
     const hint = s.tagError ? 'Чтение меток недоступно. Выберите кабинет на плане.' :
       'Выберите кабинет и встаньте в указанный проём или наведите камеру на тестовую метку.';
-    say(el('abkLiveStatus'),s.poseConflict || s.sensorError || hint);
+    say(el('abkLiveStatus'),s.poseConflict || photoHint(s) || s.sensorError || hint);
     return;
   }
   const orientation = rearCameraOrientation(s.angles,screenAngle());
@@ -206,9 +259,7 @@ function drawPlan(s) {
   say(el('abkLiveStatus'),points.length ? 'Коснитесь названия. Если вы отошли, нажмите «Сменить место».' : turnHint(s,orientation));
 }
 function drawTag(s, hit, tree) {
-  const {videoWidth:vw,videoHeight:vh,viewportWidth:w,viewportHeight:h} = viewSize();
-  const scale = Math.min(w/vw,h/vh);
-  draw([{tree,x:.5+(hit.x-.5)*vw*scale/w,y:.5+(hit.y-.5)*vh*scale/h}]);
+  draw([projectImageHit(tree,hit)]);
   say(el('abkLiveStatus'),'Метка в кадре · '+tree.floor+' этаж · '+s.tagMap.rooms.get(tree.room)+'. Коснитесь названия.');
 }
 function readMarker(s, now) {
@@ -230,6 +281,7 @@ function readMarker(s, now) {
   const otherFloor = tree && s.method === 'plan' && tree.floor !== level;
   el('abkTagFloorSwitch').hidden = !otherFloor;
   if (!tree) return false;
+  s.photo?.clear();
   if (s.selection && (s.selection.floor!==tree.floor || s.selection.roomId!==tree.room)) {
     // A mark in a different room conflicts with the previous manual viewpoint.
     // Keep the browsed floor until the visitor confirms the change.
@@ -254,6 +306,7 @@ function tick() {
   const now = performance.now();
   sensorInfo(s);
   if (!liveVideo()) {
+    s.photo?.clear();
     removeLabels();fix.disabled=true;
     s.hit=null;el('abkTagFloorSwitch').hidden=true;
     if (s.receivedImage) {
@@ -270,6 +323,7 @@ function tick() {
     s.lastVideoFrame = now;
   }
   if (now-s.lastVideoFrame > 1400) {
+    s.photo?.clear();
     removeLabels(); fix.disabled=true;
     s.hit=null;el('abkTagFloorSwitch').hidden=true;
     el('abkResumeVideo').hidden=false;
@@ -278,7 +332,9 @@ function tick() {
   }
   el('abkResumeVideo').hidden=true;
   if (readMarker(s,now) || session!==s) return;
-  if (s.method === 'plan') drawPlan(s);
+  if (s.method === 'plan') {
+    if (!readPhotos(s,now)) drawPlan(s);
+  }
   else {
     removeLabels();
     say(el('abkLiveStatus'),s.reader ? 'Наведите камеру на одну метку целиком.' : 'Загружаем чтение меток…');
@@ -291,6 +347,8 @@ function stopSession(message='') {
   window.removeEventListener('deviceorientation',onOrientation);
   window.removeEventListener('deviceorientationabsolute',onOrientation);
   old?.reader?.reset();
+  old?.photo?.stop();
+  el('abkRetryPhoto').hidden=true;
   old?.wifiRequest?.abort();
   el('abkTagFloorSwitch').hidden=true;
   el('abkWifiZone').hidden=true;
@@ -391,6 +449,11 @@ async function checkWifi(s, confirm=null) {
 }
 el('abkUseWifiZone').onclick=()=>{if(session?.zone)void checkWifi(session,session.zone);};
 el('abkRetryWifi').onclick=()=>{if(session)void checkWifi(session);};
+el('abkRetryPhoto').onclick=()=>{
+  if (!session) return;
+  session.photo?.stop();session.photo=null;
+  el('abkRetryPhoto').hidden=true;tick();
+};
 async function enableTags(s) {
   try {
     const [lib, data] = await Promise.all([import('./abk-tags.js?v=field4'),tagData || (tagData=loadTagData())]);
@@ -433,7 +496,11 @@ function applyPlanSelection(s, selection) {
   el('abkReaim').hidden=true;
   el('abkChangePlace').textContent=selection?'Сменить место':'Выключить камеру';
   el('abkPlaceLabel').textContent=selection ? selection.floor+' этаж · '+selection.roomName : 'Камера в АБК';
-  if (!selection && !wifiEnabled) say(el('abkPlaceLabel'),'Этаж выбран на плане · связь с MikroTik не настроена');
+  if (!selection && s.method==='plan') {
+    const area=photoArea();
+    if (area) say(el('abkPlaceLabel'),level+' этаж · Ищем ориентиры · '+area.name);
+    else if (!wifiEnabled) say(el('abkPlaceLabel'),'Этаж выбран на плане · связь с MikroTik не настроена');
+  }
   if (selection?.guide) say(el('abkPlaceLabel'),selection.roomName+' · '+selection.guide);
   if (selection) picker.drawPreview(el('abkAimPreview'));
   else el('abkAimPreview').replaceChildren();
@@ -511,12 +578,13 @@ el('abkFieldCopy').onclick=async()=>{
   const s=session;
   const v=camera.video;
   const lines=[
-    'Камера АБК · 24.11 · '+location.hash,
+    'Камера АБК · 30.11 · '+location.hash,
     'Камера: '+(lastCameraMessage || 'ещё не запускалась')+' · '+v.videoWidth+'×'+v.videoHeight,
     'Датчик поворота: '+(s?.angles?'есть показания':s?.sensorError||'нет показаний'),
     'Место на плане: '+(s?.selection?.roomName || 'не указано'),
     'Направление: '+(s && s.yaw!==null?'подтверждено':'не подтверждено'),
     'Последняя прочитанная метка: '+(s?.lastMarker || 'нет'),
+    'Распознавание по фото: '+(s?.photo?.state || 'не запущено')+' · последняя подпись: '+(s?.lastPhoto || 'нет'),
     'Подписи сейчас: '+(Array.from(labels.children,b=>b.textContent).join(', ') || 'нет'),
     'Wi-Fi: '+(wifiEnabled?el('abkWifiStatus').textContent||'ожидает запуска':'сеть АБК не подключена к этой версии'),
     'Состояние: '+(s?el('abkLiveStatus'):el('abkSetupStatus')).textContent
@@ -575,19 +643,32 @@ function followFieldLink() {
   el('abkFixedPoints').hidden=true;
   level=floorMatch?.[1] || level;
   const requestedRoom=floorMatch?.[2] || '';
+  focusedRoom=requestedRoom;
   showTab('abkField');
   for (const [id,value] of [['abkPlanMode','plan'],['abkTagsMode','tags']]) {
     const link=el(id);
     if(value===method)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
   }
   el('abkPicker').hidden=method!=='plan';el('abkTagSetup').hidden=method!=='tags';
-  el('abkFieldIntro').textContent=method==='plan' ?
-    'Без метки выберите кабинет и встаньте в указанный проём. Метку с листа или экрана камера узнаёт сразу.' :
+  el('abkFieldIntro').textContent=method==='plan' ? planIntro :
     'Для обхода обоих этажей наведите камеру на метку у растения.';
   el('abkBackToFloor').href='#floor-'+level;
   if (method==='plan') {
-    if (!picker) picker=createPlanPicker(el('abkPicker'),{floor:level,roomId:requestedRoom,onFloorPoints:renderFixedPoints,onChange:(choice,activeFloor)=>{
+    if (!picker) picker=createPlanPicker(el('abkPicker'),{floor:level,roomId:requestedRoom,onFloorPoints:renderFixedPoints,onChange:(choice,activeFloor,activeRoom)=>{
+      focusedRoom=activeRoom;
       level=activeFloor;el('abkBackToFloor').href='#floor-'+level;el('abkPlanMode').href='#abk-camera-'+level;
+      const area=photoArea();
+      if (area && focusedRoom) {
+        say(el('abkFieldIntro'),area.name+' · '+level+' этаж. Нажмите «Включить камеру». '+area.hint);
+      } else {
+        say(el('abkFieldIntro'),planIntro);
+      }
+      if (session?.method==='plan') {
+        updatePhotoScope(session);
+        el('abkRetryPhoto').hidden=session.photo?.state!=='error';
+        if (!choice && area) say(el('abkPlaceLabel'),level+' этаж · Ищем ориентиры · '+area.name);
+        else if (!choice) say(el('abkPlaceLabel'),level+' этаж · Место на плане');
+      }
       if (session?.method==='plan' && choice && !session.selection) {
         applyPlanSelection(session,choice);
         tick();

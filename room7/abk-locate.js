@@ -175,7 +175,7 @@ export function createPlanPicker(container, {floor: initialFloor = '1', roomId =
     }
     status.textContent = message || (loaded ? step : 'Загружаем планы этажей…');
     map.setAttribute('aria-label', 'План, ' + level + ' этаж. ' + step);
-    paint(); onChange(selection(), level);
+    paint(); onChange(selection(), level, room?.id || zoom || (loaded ? '' : requestedRoom));
   }
   function showFloor(newLevel, nextRoom = '') {
     level = String(newLevel) === '2' ? '2' : '1';

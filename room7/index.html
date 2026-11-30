@@ -37,7 +37,7 @@ html.phone-layout .shell{display:block}html.phone-layout .sidebar{height:66px;po
 <section id="cameraPage" hidden><div class="sensor-start" style="background:#fffef9;border:1px solid #d8dfce;border-radius:16px;padding:18px;margin-bottom:20px">
 <button id="startSensors" style="background:#193f33;color:white;width:100%;padding:16px;border-radius:12px;font-size:15px;font-weight:600">Начать прогулку</button>
 <p class="room-only room-intro">При включении камеры разрешите доступ к камере и датчикам движения. Наведите телефон на ориентир кабинета № 7 и коснитесь подписи.</p>
-<a class="text-button abk-entry room-only" href="#abk-camera-1">Камера по плану АБК →</a>
+<nav class="room-only" aria-label="Камера в других помещениях"><a class="text-button abk-entry" href="#abk-camera-2-r11">Кабинет № 5</a> <a class="text-button abk-entry" href="#abk-camera-1-r6">Холл у архива</a> <a class="text-button abk-entry" href="#abk-camera-1">Камера по плану АБК →</a></nav>
 <div class="room-only" id="roomSensorReading" style="font-size:12px;color:var(--muted)" hidden></div>
 <div class="camera-tools garden-sensors"><button class="text-button" id="retryGPS">Включить геопозицию</button><button class="text-button" id="retryOrientation">Включить компас</button></div>
 <p style="font-size:12px;line-height:1.6;color:#687660;margin:12px 0">Кнопка запускает запросы компаса, геопозиции и камеры. Если один из них не появился — нажмите его отдельную кнопку. При сохранённом разрешении или запрете нового окна может не быть. Видео и координаты остаются на телефоне.</p>
@@ -74,8 +74,8 @@ html.phone-layout .shell{display:block}html.phone-layout .sidebar{height:66px;po
 </section>
 <dialog id="abkCard" aria-labelledby="abkName"><div class="modal-body"><div class="modal-top"><span id="abkRoom"></span><button class="close-dialog" type="button" aria-label="Закрыть карточку" id="abkClose">×</button></div><h2 class="tree-name" id="abkName"></h2><p class="modal-description" id="abkFact"></p><div class="meta-row"><span>Место на плане</span><b id="abkSpot"></b></div></div></dialog>
 <section id="abkFieldPage" hidden>
-<div class="heading"><div><h1>Камера в АБК</h1><p id="abkFieldIntro">Без метки выберите кабинет и встаньте в указанный проём. Метку с листа или экрана камера узнаёт сразу.</p></div></div>
-<nav class="abk-methods" aria-label="Способ привязки камеры"><a id="abkPlanMode" href="#abk-camera-1">По плану</a><a id="abkTagsMode" href="#abk-tags">По печатной метке</a><a href="#room7-photo">По фото · кабинет № 7</a><a href="walk.html">Обход АБК</a></nav>
+<div class="heading"><div><h1>Камера в АБК</h1><p id="abkFieldIntro">Камера узнаёт ориентиры по фотографиям в кабинете № 5 и в холле у архива. Для других помещений можно выбрать место на плане.</p></div></div>
+<nav class="abk-methods" aria-label="Способ привязки камеры"><a id="abkPlanMode" href="#abk-camera-1">По фото и плану</a><a id="abkTagsMode" href="#abk-tags">По печатной метке</a><a href="#room7-photo">По фото · кабинет № 7</a><a href="walk.html">Обход АБК</a></nav>
 <div id="abkSetupPanel">
 <button type="button" id="abkStartCamera" class="abk-primary">Включить камеру</button>
 <p id="abkSetupStatus" class="abk-hint" role="status"></p>
@@ -93,6 +93,7 @@ html.phone-layout .shell{display:block}html.phone-layout .sidebar{height:66px;po
 <button id="abkTagFloorSwitch" class="text-button" type="button" hidden></button>
 <div id="abkWifiZone" hidden><p id="abkWifiStatus" class="abk-hint" role="status"></p><button type="button" id="abkUseWifiZone" class="text-button" hidden></button><button type="button" id="abkRetryWifi" class="text-button">Проверить Wi-Fi ещё раз</button></div>
 <button type="button" id="abkResumeVideo" class="text-button" hidden>Возобновить камеру</button>
+<button type="button" id="abkRetryPhoto" class="text-button" hidden>Повторить загрузку фотоориентиров</button>
 <button type="button" id="abkRetrySensor" class="text-button" hidden>Разрешить датчики движения</button>
 <div id="abkLivePicker" hidden></div>
 <details id="abkAimDetails"><summary>Моё место и ориентир на плане</summary><div id="abkAimPreview"></div></details>
@@ -6648,4 +6649,4 @@ $('copyDiagnostics').onclick=async()=>{
 renderFieldHUD();
 
 setInterval(()=>{if(!document.hidden&&mode==='live'){if(orientationAllowed()&&(!orientationSample||Date.now()-orientationSample.time>2500))resumeOrientation();renderTreeChoice();renderState()}},2000);
-</script><script type="module" src="garden-room.js?v=6" onerror="reportRoom('Не удалось загрузить распознавание. Проверьте сеть и обновите страницу.',false)"></script><script type="module" src="building-plan.js?v=pins1"></script><script type="module" src="abk-field.js?v=field4"></script></body></html>
+</script><script type="module" src="garden-room.js?v=6" onerror="reportRoom('Не удалось загрузить распознавание. Проверьте сеть и обновите страницу.',false)"></script><script type="module" src="building-plan.js?v=pins1"></script><script type="module" src="abk-field.js?v=wall1"></script></body></html>
