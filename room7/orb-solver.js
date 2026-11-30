@@ -33,7 +33,7 @@ function cross(a, b, c) {
   return (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
 }
 
-function hullCoverage(points, w, h) {
+export function hullCoverage(points, w, h) {
   if (points.length < 3) return 0;
   const sorted = points.slice().sort((a,b) => a.x-b.x || a.y-b.y);
   const lower = [];
@@ -116,7 +116,7 @@ function multiviewPairs(groups, xyz, excluded) {
   return pairs;
 }
 
-function solvePose(cv, pairs, xyz, scene, f, refine = false, initial = null, iterations = 420) {
+export function solvePose(cv, pairs, xyz, scene, f, refine = false, initial = null, iterations = 420) {
   if (pairs.length < 7) return null;
   const xyzPoints = [];
   const imagePoints = [];

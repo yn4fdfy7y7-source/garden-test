@@ -1,5 +1,5 @@
 import { createPlanPicker } from './abk-locate.js?v=wall1';
-import { createPhotoReader } from './abk-photo-reader.js?v=wall1';
+import { createPhotoReader } from './abk-photo-reader.js?v=office2';
 import { readPlanOrientationSample, rearCameraOrientation, calibratePlanYaw, projectPlanPoint } from './abk-direction.js?v=aim2';
 
 const el = id => document.getElementById(id);
@@ -148,16 +148,72 @@ function photoArea() {
   const area=photoAreas[level];
   return area && (!focusedRoom || focusedRoom===area.id) ? area : null;
 }
+function endLearning(message='') {
+  if (session) session.learning=null;
+  el('abkLiveView').classList.remove('abk-learning');
+  el('abkLearnTree').value='';
+  el('abkLearnTree').disabled=false;
+  el('abkLearnCancel').disabled=false;
+  el('abkLearnOpen').hidden=false;
+  el('abkLearnOpen').setAttribute('aria-expanded','false');
+  el('abkLearnPanel').hidden=true;
+  el('abkLearnSave').hidden=true;
+  say(el('abkLearnStatus'),message);
+}
+function hideLearning() {
+  if (el('abkLearn').hidden) return;
+  endLearning();
+  el('abkLearn').hidden=true;
+}
+el('abkLearnOpen').onclick=()=>{
+  const s=session;
+  if (s?.photo?.state!=='ready' || !liveVideo() || photoArea()?.id!=='r11') return;
+  s.learning={};
+  say(el('abkLearnStatus'),'');
+  el('abkLearnOpen').hidden=true;
+  el('abkLearnOpen').setAttribute('aria-expanded','true');
+  el('abkLearnPanel').hidden=false;
+  el('abkLearnTree').focus({preventScroll:true});
+};
+el('abkLearnTree').onchange=()=>{
+  if (!session?.learning) return;
+  const id=el('abkLearnTree').value;
+  el('abkLiveView').classList.toggle('abk-learning',!!id);
+  el('abkLearnSave').hidden=!id;
+  el('abkLearnSave').disabled=false;
+  if (id) el('abkLiveView').scrollIntoView({block:'nearest'});
+};
+el('abkLearnCancel').onclick=()=>{
+  if (!session?.learning?.saving) endLearning();
+};
+el('abkLearnSave').onclick=()=>{
+  const s=session, step=s?.learning, id=el('abkLearnTree').value;
+  if (!step || step.saving || !['t11','t12'].includes(id) || !liveVideo() || s.photo?.state!=='ready') return;
+  step.saving=true;
+  el('abkLearnSave').disabled=el('abkLearnTree').disabled=el('abkLearnCancel').disabled=true;
+  say(el('abkLearnStatus'),'Проверяем, хватит ли деталей для повторного наведения…');
+  s.photo.learn(id,camera.video,result=>{
+    if (session!==s || s.learning!==step) return;
+    step.saving=false;
+    el('abkLearnCancel').disabled=el('abkLearnTree').disabled=el('abkLearnSave').disabled=false;
+    if (result.ok) endLearning(result.message);
+    else say(el('abkLearnStatus'),result.message);
+  });
+};
 function photoHint(s) {
   const area=photoArea();
   if (!area) return '';
   if (s.photo?.state==='error') return 'Не удалось загрузить распознавание по фото. Можно повторить загрузку или выбрать место на плане.';
   if (s.photo?.state==='loading') return 'Загружаем ориентиры по фото · '+area.name+'.';
+  if (area.id==='r11' && s.photo?.diagnostics?.scans>=6) {
+    return 'Камера ищет стену. Отойдите на шаг, чтобы в кадр попал проём или стык панелей. Если подписи всё ещё нет, нажмите «Запомнить мой ракурс».';
+  }
   return area.name+' · '+area.hint;
 }
 function updatePhotoScope(s) {
   const area=photoArea();
   if (s.photo && s.photo.room!==area?.id) {
+    hideLearning();
     s.photo.stop();s.photo=null;
     removeLabels();s.lastPhoto='';
   }
@@ -172,6 +228,8 @@ function readPhotos(s, now) {
   if (!area) return false;
   if (!s.photo) s.photo=createPhotoReader(area.id);
   const hits=s.photo.update(camera.video,now);
+  if (area.id==='r11' && s.photo.state==='ready') el('abkLearn').hidden=false;
+  else hideLearning();
   el('abkRetryPhoto').hidden=s.photo.state!=='error';
   const points=[];
   for (const hit of hits) {
@@ -281,6 +339,7 @@ function readMarker(s, now) {
   const otherFloor = tree && s.method === 'plan' && tree.floor !== level;
   el('abkTagFloorSwitch').hidden = !otherFloor;
   if (!tree) return false;
+  hideLearning();
   s.photo?.clear();
   if (s.selection && (s.selection.floor!==tree.floor || s.selection.roomId!==tree.room)) {
     // A mark in a different room conflicts with the previous manual viewpoint.
@@ -306,6 +365,7 @@ function tick() {
   const now = performance.now();
   sensorInfo(s);
   if (!liveVideo()) {
+    hideLearning();
     s.photo?.clear();
     removeLabels();fix.disabled=true;
     s.hit=null;el('abkTagFloorSwitch').hidden=true;
@@ -323,6 +383,7 @@ function tick() {
     s.lastVideoFrame = now;
   }
   if (now-s.lastVideoFrame > 1400) {
+    hideLearning();
     s.photo?.clear();
     removeLabels(); fix.disabled=true;
     s.hit=null;el('abkTagFloorSwitch').hidden=true;
@@ -342,6 +403,7 @@ function tick() {
 }
 function stopSession(message='') {
   const old = session;
+  hideLearning();
   session = null;
   clearInterval(timer);
   window.removeEventListener('deviceorientation',onOrientation);
@@ -585,6 +647,8 @@ el('abkFieldCopy').onclick=async()=>{
     'Направление: '+(s && s.yaw!==null?'подтверждено':'не подтверждено'),
     'Последняя прочитанная метка: '+(s?.lastMarker || 'нет'),
     'Распознавание по фото: '+(s?.photo?.state || 'не запущено')+' · последняя подпись: '+(s?.lastPhoto || 'нет'),
+    'Кадров проверено: '+(s?.photo?.diagnostics?.scans ?? 0)+' · с совпадением: '+(s?.photo?.diagnostics?.matched ?? 0),
+    'Ошибка распознавания: '+(s?.photo?.diagnostics?.error || 'нет'),
     'Подписи сейчас: '+(Array.from(labels.children,b=>b.textContent).join(', ') || 'нет'),
     'Wi-Fi: '+(wifiEnabled?el('abkWifiStatus').textContent||'ожидает запуска':'сеть АБК не подключена к этой версии'),
     'Состояние: '+(s?el('abkLiveStatus'):el('abkSetupStatus')).textContent

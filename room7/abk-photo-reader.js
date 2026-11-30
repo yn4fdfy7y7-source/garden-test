@@ -39,76 +39,168 @@ export function createPhotoReader(room) {
   const canvas=document.createElement('canvas');
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   let state='loading', worker, deadline;
-  let pending=null, evidence=null, current=null, lastTime=-1;
+  let pending=null, queued=null, evidence=null, current=null, lastTime=-1;
   let nextScan=0, attempt=0;
-  const sizes=[960,720,600];
-  function clear() {
-    evidence=null; current=null; lastTime=-1;
-    // Discard a result from before a QR reading, stall or interruption.
-    if (pending) pending.discard=true;
+  const sizes=[960,720,600,480];
+  // Small grayscale observations bridge the latency of an actual wall match.
+  // A chain is only eligible while its source and every intermediate view are
+  // still available, and every link must confirm the local anchor.
+  const history=[];
+  const diagnostics={scans:0,matched:0,error:''};
+  const acceptedIds=room==='r11' ? ['t11','t12'] : ['t07','t08'];
+
+  function finishLearning(job, ok, message) {
+    if (!job?.onComplete) return;
+    const callback=job.onComplete;
+    job.onComplete=null;
+    callback({id:job.learnId,ok,message});
   }
-  function end(nextState='stopped') {
+  function clear() {
+    evidence=null; current=null; lastTime=-1; history.length=0;
+    const waiting=queued;
+    queued=null;
+    if (pending) pending.discard=true;
+    finishLearning(waiting,false,'Запись прервана. Наведите камеру снова.');
+    finishLearning(pending,false,'Запись прервана. Наведите камеру снова.');
+  }
+  function end(nextState='stopped',error='') {
     state=nextState;
+    if (error) diagnostics.error=String(error).slice(0,150);
     clearTimeout(deadline);
     worker?.terminate();
-    worker=null;pending=null;clear();
+    worker=null;clear();pending=null;
     canvas.width=canvas.height=0;
   }
-  function armTimeout(ms) {
+  function armTimeout(ms,message) {
     clearTimeout(deadline);
-    deadline=setTimeout(()=>end('error'),ms);
+    deadline=setTimeout(()=>end('error',message),ms);
+  }
+  function capture(video, edge) {
+    const scale=Math.min(1,edge/Math.max(video.videoWidth,video.videoHeight));
+    const w=Math.round(video.videoWidth*scale), h=Math.round(video.videoHeight*scale);
+    if (canvas.width!==w) canvas.width=w;
+    if (canvas.height!==h) canvas.height=h;
+    ctx.drawImage(video,0,0,w,h);
+    const {buffer}=ctx.getImageData(0,0,w,h).data;
+    return {type:'frame',width:w,height:h,buffer};
+  }
+  function dispatch(job) {
+    const packet=job.packet;
+    delete job.packet;
+    pending=job;
+    worker.postMessage(packet,[packet.buffer]);
+    armTimeout(15000,'Превышено время обработки кадра.');
+  }
+  // Only the explicitly confirmed frame can be learned, even if a previous
+  // recognition still occupies the worker while the visitor turns the phone.
+  function learn(id,video,onComplete) {
+    if (typeof onComplete!=='function') return false;
+    if (state!=='ready' || room!=='r11' || !acceptedIds.includes(id) ||
+        !video?.videoWidth || !video.videoHeight || queued || pending?.learnId) {
+      onComplete({id,ok:false,message:'Не удалось записать ракурс. Попробуйте ещё раз.'});
+      return false;
+    }
+    try {
+      const packet=capture(video,sizes[0]);
+      packet.learnId=id;
+      const job={packet,learnId:id,onComplete};
+      if (pending) queued=job;
+      else dispatch(job);
+      return true;
+    } catch {
+      if (pending?.onComplete===onComplete) pending.onComplete=null;
+      onComplete({id,ok:false,message:'Не удалось получить кадр с камеры.'});
+      return false;
+    }
   }
   try {
-    worker=new Worker(new URL('./photo-landmarks/worker.js?v=wall1',import.meta.url));
-    worker.onerror=worker.onmessageerror=()=>end('error');
+    worker=new Worker(new URL('./photo-landmarks/worker.js?v=office2',import.meta.url));
+    worker.onerror=event=>end('error',event.message||'Ошибка модуля распознавания.');
+    worker.onmessageerror=()=>end('error','Не удалось прочитать ответ распознавания.');
     worker.onmessage=({data})=>{
       clearTimeout(deadline);
-      if (data.type==='ready') {state='ready';return;}
-      if (data.type!=='result' || !pending) {end('error');return;}
+      if (data?.type==='ready') {state='ready';return;}
+      if (data?.type!=='result' || !pending || !Array.isArray(data.anchors)) {
+        end('error',data?.message||'Неожиданный ответ модуля распознавания.');return;
+      }
       const source=pending;pending=null;
-      if (source.discard) return;
-      const anchors=data.anchors.filter(a=>Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.x>=0&&a.x<=1&&a.y>=0&&a.y<=1);
       const received=performance.now();
-      if (anchors.length) {
-        evidence={source,anchors,expires:source.time+3500};
-      } else {
-        attempt=(attempt+1)%sizes.length;
-        // Briefly bridge a missed scan while the wall is still independently
-        // verified in each live frame. A scene change invalidates it immediately.
-        if (evidence) evidence.expires=Math.min(evidence.expires,received+1100);
+      if (source.learnId) {
+        evidence=null;
+        const saved=data.learn?.ok===true && data.learn.id===source.learnId;
+        finishLearning(source,saved,data.learn?.message||'Не удалось записать ракурс.');
+      } else if (!source.discard) {
+        diagnostics.scans++;
+        const anchors=data.anchors.filter(a=>acceptedIds.includes(a.id) &&
+          Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.x>=0&&a.x<=1&&a.y>=0&&a.y<=1);
+        if (anchors.length) {
+          diagnostics.matched++;
+          evidence={source,anchors,expires:source.time+3500};
+        } else {
+          attempt=(attempt+1)%sizes.length;
+          if (evidence) evidence.expires=Math.min(evidence.expires,received+1100);
+        }
       }
       nextScan=received+90;
+      if (queued && state==='ready') {
+        const job=queued;queued=null;
+        try {dispatch(job);} catch {end('error','Не удалось передать кадр.');}
+      }
     };
     worker.postMessage({type:'init',room});
-    armTimeout(75000);
-  } catch {end('error');}
+    armTimeout(75000,'Истекло время загрузки ориентиров.');
+  } catch (error) {end('error',error.message);}
+  function locate() {
+    const {source,anchors}=evidence;
+    const previous=evidence.compared;
+    // Once a match is on screen, track one step. Periodically try the
+    // original observation again so small estimates cannot compound forever.
+    const recent=current.time-source.time<=2400;
+    if (previous && recent && current.time-previous.time<=340 && current.time-evidence.lastDirect<450) {
+      const step=align(previous,current,evidence.visible,tracker);
+      if (step.length) return step;
+    }
+    let visible=align(source.stamp,current,anchors,tracker);
+    evidence.lastDirect=current.time;
+    if (visible.length) return visible;
+    // During a handheld pan the original camera frame may be outside the
+    // tracker's search radius by the time a worker responds. Replay the
+    // intervening verified measurements and continue from the last such frame.
+    let stamp=previous || source.stamp;
+    visible=evidence.visible || anchors;
+    const start=history.indexOf(stamp);
+    if (!recent || start<0) return [];
+    for (let i=start+1;i<history.length && visible.length;i++) {
+      const next=history[i];
+      if (next.time-stamp.time>340) return [];
+      visible=align(stamp,next,visible,tracker);
+      stamp=next;
+    }
+    return visible;
+  }
   function update(video, now) {
     if (state!=='ready') return [];
     try {
       if (!current || video.currentTime!==lastTime) {
         lastTime=video.currentTime;
-        current=tracker.capture(video);
+        const packet=!pending && now>=nextScan ? capture(video,sizes[attempt]) : null;
+        // Derive both the worker image and its tracking stamp from the same
+        // exposure, even if the camera delivers new pixels between canvas reads.
+        current=tracker.capture(packet ? canvas : video);
         if (!current) {clear();return [];}
-        if (!pending && now>=nextScan) {
-          const scale=Math.min(1,sizes[attempt]/Math.max(video.videoWidth,video.videoHeight));
-          const w=Math.round(video.videoWidth*scale), h=Math.round(video.videoHeight*scale);
-          if (canvas.width!==w) canvas.width=w;
-          if (canvas.height!==h) canvas.height=h;
-          ctx.drawImage(video,0,0,w,h);
-          const {buffer}=ctx.getImageData(0,0,w,h).data;
-          pending={stamp:current,time:now};
-          worker.postMessage({type:'frame',width:w,height:h,buffer},[buffer]);
-          armTimeout(10000);
-        }
+        current.time=now;
+        history.push(current);
+        if (history.length>26) history.shift();
+        if (packet) dispatch({packet,stamp:current,time:now});
       }
       if (!evidence || now>evidence.expires) return [];
       if (evidence.compared!==current) {
+        evidence.visible=locate();
         evidence.compared=current;
-        evidence.visible=align(evidence.source.stamp,current,evidence.anchors,tracker);
         if (!evidence.visible.length) {evidence=null;return [];}
       }
       return evidence.visible;
-    } catch {end('error');return [];}
+    } catch (error) {end('error',error.message);return [];}
   }
-  return {room, update, clear, stop:end, get state(){return state;}};
+  return {room, update, learn, clear, stop:end, get state(){return state;}, get diagnostics(){return {...diagnostics};}};
 }

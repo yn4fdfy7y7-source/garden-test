@@ -2,11 +2,13 @@
 // matches to fixed features on the same wall as the corresponding label.
 let detector;
 let match;
+let matchRoom;
+let onsite;
 
 async function initialize(room) {
   if (room !== 'r11' && room !== 'r6') throw new Error('Для помещения нет карты ориентиров.');
   const [bank, wasm, {createSurfaceMatcher}] = await Promise.all([
-    fetch(room + '.json').then(response => {
+    fetch(room + (room==='r11' ? '.json?v=office2' : '.json')).then(response => {
       if (!response.ok) throw new Error('Не удалось загрузить ориентиры помещения.');
       return response.json();
     }),
@@ -24,9 +26,29 @@ async function initialize(room) {
   detector.setMaxFeatures(550);
   detector.setFastThreshold(5);
   match = createSurfaceMatcher(cv, bank, instance.exports, 0);
+  matchRoom=null;
+  if (room==='r11') {
+    try {
+      const [module,geometry]=await Promise.all([
+        import('./room-pose.js?v=office2'),
+        fetch('r11-metric.json?v=office2').then(response=>{
+          if (!response.ok) throw new Error('Не удалось загрузить геометрию кабинета.');
+          return response.json();
+        })
+      ]);
+      matchRoom=module.createRoomPoseMatcher(cv,geometry,instance.exports);
+    } catch { /* Other photo references can still recognize the wall. */ }
+  }
+  onsite=null;
+  if (room==='r11') {
+    try {
+      const {createOnsiteLandmarks}=await import('./onsite.js?v=office2');
+      onsite=createOnsiteLandmarks(refs=>createSurfaceMatcher(cv,refs,instance.exports,0));
+    } catch { /* The built-in room references remain available. */ }
+  }
 }
 
-function recognize(width, height, buffer) {
+function recognize(width, height, buffer, learnId) {
   if (!match) throw new Error('Карта ориентиров ещё не готова.');
   const source = cv.matFromArray(height, width, cv.CV_8UC4, new Uint8Array(buffer));
   const gray = new cv.Mat();
@@ -64,7 +86,16 @@ function recognize(width, height, buffer) {
     const packed = new Uint8Array(xy.length*32);
     let offset = 0;
     for (const part of parts) { packed.set(part,offset); offset+=part.length; }
-    return match({w: width, h: height, xy, descriptors: packed});
+    const scene={w:width,h:height,xy,descriptors:packed};
+    const hits=match(scene);
+    if (learnId) {
+      if (!onsite) return {anchors:[],learn:{id:learnId,ok:false,message:'Сохранение ракурса недоступно. Обновите страницу и попробуйте ещё раз.'}};
+      const confirmed=hits.length || !matchRoom ? hits : matchRoom(scene,source.data);
+      return onsite.process(scene,confirmed,learnId,source.data);
+    }
+    const result=onsite ? onsite.process(scene,hits,null,source.data) : {anchors:hits};
+    if (!result.anchors.length && matchRoom) result.anchors=matchRoom(scene,source.data);
+    return result;
   } finally {
     descriptors.delete(); points.delete(); gray.delete(); source.delete();
   }
@@ -76,7 +107,7 @@ self.onmessage = async ({data}) => {
       await initialize(data.room);
       self.postMessage({type: 'ready'});
     } else if (data.type === 'frame') {
-      self.postMessage({type: 'result', anchors: recognize(data.width, data.height, data.buffer)});
+      self.postMessage({type:'result', ...await recognize(data.width,data.height,data.buffer,data.learnId)});
     }
   } catch (error) {
     self.postMessage({type: 'error', message: error?.message || 'Не удалось распознать ориентир.'});
