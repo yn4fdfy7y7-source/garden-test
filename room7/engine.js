@@ -1,3 +1,5 @@
+import { startCameraWorker } from './camera-worker.js';
+
 let worker;
 let startup;
 let sequence = 0;
@@ -37,7 +39,7 @@ export function clearLocalMap() {
 
 export async function useLocalMap(mapObject, onProgress) {
   clearLocalMap();
-  const instance = new Worker(new URL('./recognizer-worker.js?v=field3b', import.meta.url));
+  const instance = startCameraWorker(new URL('./recognizer-worker.js?v=field3b', import.meta.url));
   worker = instance;
   const handleFailure = error => { if (worker === instance) stopWorker(error); };
   worker.onerror = event => handleFailure(new Error(event.message || 'Не удалось загрузить распознавание'));

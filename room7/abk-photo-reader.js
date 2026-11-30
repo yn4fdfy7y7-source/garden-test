@@ -1,6 +1,7 @@
 // The worker localizes points on a photographed wall. Check its asynchronous
 // result against the current view before placing a label over live video.
 import { createViewTracker } from './view-guard.js?v=field4';
+import { startCameraWorker } from './camera-worker.js';
 
 function align(stamp, current, anchors, tracker) {
   if (stamp.w !== current.w || stamp.h !== current.h) return [];
@@ -114,7 +115,7 @@ export function createPhotoReader(room) {
     }
   }
   try {
-    worker=new Worker(new URL('./photo-landmarks/worker.js?v=office2',import.meta.url));
+    worker=startCameraWorker(new URL('./photo-landmarks/worker.js?v=office2',import.meta.url));
     worker.onerror=event=>end('error',event.message||'Ошибка модуля распознавания.');
     worker.onmessageerror=()=>end('error','Не удалось прочитать ответ распознавания.');
     worker.onmessage=({data})=>{
