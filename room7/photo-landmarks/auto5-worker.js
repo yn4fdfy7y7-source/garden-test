@@ -31,7 +31,7 @@ async function initialize(room) {
   if (room==='r11') {
     try {
       const [module,geometry]=await Promise.all([
-        import('./auto5-pose.js?v=auto5a'),
+        import('./auto5-pose.js?v=auto5b'),
         fetch('r11-metric.json?v=office2').then(response=>{
           if (!response.ok) throw new Error('Не удалось загрузить геометрию кабинета.');
           return response.json();
@@ -95,9 +95,10 @@ function recognize(width, height, buffer, learnId) {
       return onsite.process(scene,confirmed,learnId,source.data);
     }
     const result=onsite ? onsite.process(scene,hits,null,source.data) : {anchors:hits};
+    if (trackPosition) result.stats={features:xy.length,pairs:0,fits:0};
     if (matchRoom && (trackPosition || !result.anchors.length)) {
       const report=trackPosition ? pose=>{result.pose=pose;} : undefined;
-      const projected=matchRoom(scene,source.data,report);
+      const projected=matchRoom(scene,source.data,report,result.stats);
       if (!result.anchors.length) result.anchors=projected;
     }
     return result;

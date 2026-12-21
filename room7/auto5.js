@@ -1,4 +1,4 @@
-import {createPhotoReader} from './auto5-reader.js?v=auto5a';
+import {createPhotoReader} from './auto5-reader.js?v=auto5b';
 const $=id=>document.getElementById(id);
 const video=$('camera'), phone=$('phone'), status=$('status'), fix=$('fix');
 const ns='http://www.w3.org/2000/svg';
@@ -72,6 +72,7 @@ function stop(message='Камера выключена'){
   stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
   $('start').hidden=false;$('stop').hidden=true;
   $('screen').disabled=$('open').disabled=false;
+  $('details').hidden=true;
   lastVideo=-1;position(null);labels([]);say(status,message);
 }
 function tick(){
@@ -83,12 +84,21 @@ function tick(){
   const hits=reader.update(video,now);
   const d=reader.diagnostics;
   if(reader.state==='error'){stop('Ошибка распознавания. '+d.error);return}
-  labels(hits);position(reader.pose);
+  const pose=reader.pose;
+  labels(hits);position(pose);
+  $('details').hidden=!d.scans;
+  if(d.scans)say($('details'),video.videoWidth+'×'+video.videoHeight+' · кадров '+d.scans+
+    ' · деталей '+(d.features??0)+' · пар с картой '+(d.pairs??0)+' · '+(d.latency??0)+' мс');
   if(reader.state==='loading')say(status,'Загружаем карту кабинета…');
   else if(!d.metric)say(status,'3D-карта недоступна. Работает только поиск подписей по фото.');
   else if(hits.length)say(status,'В кадре · '+hits.map(h=>names.get(h.id)).join(' и '));
-  else if(reader.pose)say(status,'Кабинет распознан. Метки в кадре не подтверждены.');
-  else say(status,'Поиск совпадений с кабинетом № 5 · проверено кадров '+d.scans);
+  else if(pose)say(status,'Кабинет распознан. Метки в кадре не подтверждены.');
+  else if(!d.scans)say(status,'Проверяем первые кадры…');
+  else if(d.latency>=1000)say(status,'Обработка кадра заняла больше секунды. Положение устарело.');
+  else if(d.features<19)say(status,'Камера работает. В кадре мало различимых деталей.');
+  else if(d.pairs<19)say(status,'Камера работает. Для положения нужно 19 пар с картой, пока их меньше.');
+  else if(!d.fits)say(status,'Есть похожие детали, но их расположение не совпало с 3D-картой.');
+  else say(status,'Положение пока неоднозначно. Продолжаем проверку.');
 }
 async function start(screen){
   if(stream || $('open').disabled)return;
@@ -96,20 +106,31 @@ async function start(screen){
   $('open').disabled=$('screen').disabled=true;$('stop').hidden=false;
   say(status,screen?'Ожидаем выбора окна…':'Ожидаем разрешения на камеру…');
   try{
-    const src=screen ? await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'window'},audio:false,monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude'})
-      : await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}},audio:false});
+    if(!navigator.mediaDevices?.getUserMedia && !screen)throw new Error('camera-unavailable');
+    let src;
+    if(screen)src=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'window'},audio:false,monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude'});
+    else {
+      try{
+        src=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}},audio:false});
+      }catch(error){
+        if(error.name!=='OverconstrainedError' || token!==generation)throw error;
+        src=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+      }
+    }
     if(token!==generation || document.hidden){src.getTracks().forEach(t=>t.stop());return}
     stream=src;
     const track=stream.getVideoTracks()[0];
     if(!screen && track.getSettings().facingMode==='user'){stop('Выбрана передняя камера. Нужна задняя камера телефона.');return}
     track.onended=()=>{if(token===generation)stop('Видео остановлено.')};
-    video.srcObject=stream;await video.play();
+    video.muted=true;video.playsInline=true;video.srcObject=stream;
+    const watchdog=setTimeout(()=>{if(token===generation)stop('Камера не запустилась. Нажмите «Включить камеру» в Safari или Chrome.')},10000);
+    try {await video.play()} finally {clearTimeout(watchdog)}
     if(token!==generation)return;
     $('start').hidden=true;
     reader=createPhotoReader('r11',{trackPosition:true});interval=setInterval(tick,100);tick();
   }catch(e){
     if(token!==generation)return;
-    stop(e.name==='NotAllowedError'?'Нет разрешения на видео. Повторите запуск, когда будете готовы.':
+    stop(e.name==='NotAllowedError'?'Проверьте разрешение на камеру в Safari или Chrome и нажмите «Включить камеру».':
       e.name==='NotFoundError'?'Камера не найдена. Для трансляции выберите окно с экраном телефона.':'Видео недоступно. Проверьте доступ к камере и защищённое соединение.');
   }
 }
@@ -120,6 +141,9 @@ $('open').disabled=$('screen').disabled=true;
 setup().then(()=>{
   $('open').disabled=$('screen').disabled=false;
   $('open').onclick=()=>start(false);$('screen').onclick=()=>start(true);
-  if(navigator.maxTouchPoints>0 && matchMedia('(pointer:coarse)').matches &&
-     navigator.mediaDevices?.getUserMedia && !document.hidden)start(false);
+  say(status,'Камера выключена');
+  if(navigator.maxTouchPoints>0 && navigator.mediaDevices?.getUserMedia){
+    if(!document.hidden)start(false);
+    else document.addEventListener('visibilitychange',()=>{if(!document.hidden)start(false)},{once:true});
+  }
 }).catch(()=>say(status,'Не удалось загрузить план. Откройте страницу через сервер проекта.'));

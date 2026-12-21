@@ -36,7 +36,7 @@ function support(pose, frame, pairs, scene) {
   errors.sort((a,b)=>a-b);
   const err=errors[errors.length>>1];
   if (err>2.8) return null;
-  return {pose,points,score:points.length/(1+.12*err)};
+  return {pose,points,score:points.length/(1+.12*err),err};
 }
 
 // Both virtual signs are on the green panels. A local paint sample lets an
@@ -77,19 +77,23 @@ export function createRoomPoseMatcher(cv, model, kernel) {
   // An individual wall may identify a label without locating the phone.
   // For a location, require support on different surfaces, then reject
   // competing poses that imply noticeably different viewpoints.
-  return function locate(scene,rgba,report) {
+  return function locate(scene,rgba,report,stats) {
     if (scene.xy.length<19 || scene.descriptors?.length!==scene.xy.length*32) return [];
     const heap=new Uint8Array(kernel.memory.buffer), out=bank.length+scene.descriptors.length;
     if (out+12*n>heap.length) return [];
     heap.set(bank,0);heap.set(scene.descriptors,bank.length);
     kernel.matchTwo(0,n,bank.length,scene.xy.length,out);
     const pairs=new Uint32Array(heap.buffer,out,3*n);
-    const proposals=[], joined=new Map();
+    const proposals=[], joined=new Map(), extra=new Map();
     for (const frame of frames) {
       const best=new Map();
       for (let p=0;p<frame.points.length;p++) {
         const k=3*(frame.offset+p),q=pairs[k],d=pairs[k+1],d2=pairs[k+2];
-        if (d>57 || d>=.75*d2) continue;
+        if (d>57 || d>=.75*d2) {
+          if (report && d<=62 && d<.80*d2 && (!extra.has(q) || extra.get(q).d>d))
+            extra.set(q,{q,p:p+frame.offset,d});
+          continue;
+        }
         if (!best.has(q) || best.get(q).d>d) best.set(q,{p,q,d});
       }
       if (best.size>=19) proposals.push({frame,pairs:[...best.values()]});
@@ -99,19 +103,32 @@ export function createRoomPoseMatcher(cv, model, kernel) {
       }
     }
     proposals.sort((a,b)=>b.pairs.length-a.pairs.length);
+    // Broaden the candidate search only if there are too few matches to
+    // solve for pose. All multi-surface and reprojection checks still apply.
+    if (report && joined.size<19) {
+      for (const [q,pair] of extra) if (!joined.has(q)) joined.set(q,pair);
+    }
+    if (stats) stats.pairs=joined.size;
     const fits=[],edge=Math.max(scene.w,scene.h);
     const search=proposals.slice(0,2);
     if (joined.size>=19 && joined.size>(proposals[0]?.pairs.length||0)+3) {
       search.push({frame:combined,pairs:[...joined.values()]});
     }
+    // Mobile cameras use different crops. A single coarse focal guess can
+    // move the projection by tens of pixels at the sides of the room.
+    const ratios=report ? [.405,.48,.55,.60,.65,.69,.72,.75,.79,.83,.87,.9,.95,1,1.05,1.1] : [.405,.55,.72,.9,1.1];
     for (const {frame,pairs} of search) {
-      for (const ratio of [.405,.55,.72,.9,1.1]) {
+      for (const ratio of ratios) {
         const pose=solvePose(cv,pairs,frame.xyz,scene,ratio*edge,false,null,180);
         const fit=pose && support(pose,frame,pairs,scene);
-        if (fit) fits.push(fit);
+        if (fit) {
+          if (report) fit.score=fit.points.length/(1+.40*fit.err);
+          fits.push(fit);
+        }
       }
     }
     if (!fits.length) return [];
+    if (stats) stats.fits=fits.length;
     fits.sort((a,b)=>b.score-a.score);
     const best=fits[0], hits=[];
     if (report) {

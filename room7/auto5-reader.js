@@ -117,7 +117,7 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
     }
   }
   try {
-    worker=startCameraWorker(new URL('./photo-landmarks/auto5-worker.js?v=auto5a',import.meta.url));
+    worker=startCameraWorker(new URL('./photo-landmarks/auto5-worker.js?v=auto5b',import.meta.url));
     worker.onerror=event=>end('error',event.message||'Ошибка модуля распознавания.');
     worker.onmessageerror=()=>end('error','Не удалось прочитать ответ распознавания.');
     worker.onmessage=({data})=>{
@@ -134,6 +134,7 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
         finishLearning(source,saved,data.learn?.message||'Не удалось записать ракурс.');
       } else if (!source.discard) {
         diagnostics.scans++;
+        if (data.stats) Object.assign(diagnostics,data.stats,{latency:Math.round(received-source.time)});
         pose=data.pose ? {...data.pose,time:source.time} : null;
         const anchors=data.anchors.filter(a=>acceptedIds.includes(a.id) &&
           Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.x>=0&&a.x<=1&&a.y>=0&&a.y<=1);
