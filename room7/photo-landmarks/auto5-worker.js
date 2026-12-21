@@ -31,7 +31,7 @@ async function initialize(room) {
   if (room==='r11') {
     try {
       const [module,geometry]=await Promise.all([
-        import('./auto5-pose.js?v=auto5b'),
+        import('./auto5-pose.js?v=auto5c'),
         fetch('r11-metric.json?v=office2').then(response=>{
           if (!response.ok) throw new Error('Не удалось загрузить геометрию кабинета.');
           return response.json();

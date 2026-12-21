@@ -117,7 +117,7 @@ export function createRoomPoseMatcher(cv, model, kernel) {
     // Mobile cameras use different crops. A single coarse focal guess can
     // move the projection by tens of pixels at the sides of the room.
     const ratios=report ? [.405,.48,.55,.60,.65,.69,.72,.75,.79,.83,.87,.9,.95,1,1.05,1.1] : [.405,.55,.72,.9,1.1];
-    for (const {frame,pairs} of search) {
+    function tryFrame(frame,pairs) {
       for (const ratio of ratios) {
         const pose=solvePose(cv,pairs,frame.xyz,scene,ratio*edge,false,null,180);
         const fit=pose && support(pose,frame,pairs,scene);
@@ -125,6 +125,17 @@ export function createRoomPoseMatcher(cv, model, kernel) {
           if (report) fit.score=fit.points.length/(1+.40*fit.err);
           fits.push(fit);
         }
+      }
+    }
+    for (const {frame,pairs} of search) tryFrame(frame,pairs);
+    // Busy scenes can swamp a consistent group with weak matches. Retry
+    // only a failed fit, retaining the same independent geometric checks.
+    if (report && !fits.length) {
+      for (const {frame,pairs} of search) {
+        if (pairs.length<=40) continue;
+        const strongest=pairs.slice().sort((a,b)=>a.d-b.d).slice(0,40);
+        if (strongest.filter(p=>p.d<49).length<12) continue;
+        tryFrame(frame,strongest);
       }
     }
     if (!fits.length) return [];

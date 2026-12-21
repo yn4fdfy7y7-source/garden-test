@@ -49,6 +49,7 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
   const history=[];
   const diagnostics={scans:0,matched:0,error:'',metric:false};
   let pose=null;
+  let motion=null;
   const acceptedIds=room==='r11' ? ['t11','t12'] : ['t07','t08'];
 
   function finishLearning(job, ok, message) {
@@ -59,6 +60,7 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
   }
   function clear() {
     pose=null;
+    motion=null;
     evidence=null; current=null; lastTime=-1; history.length=0;
     const waiting=queued;
     queued=null;
@@ -117,7 +119,7 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
     }
   }
   try {
-    worker=startCameraWorker(new URL('./photo-landmarks/auto5-worker.js?v=auto5b',import.meta.url));
+    worker=startCameraWorker(new URL('./photo-landmarks/auto5-worker.js?v=auto5c',import.meta.url));
     worker.onerror=event=>end('error',event.message||'Ошибка модуля распознавания.');
     worker.onmessageerror=()=>end('error','Не удалось прочитать ответ распознавания.');
     worker.onmessage=({data})=>{
@@ -194,6 +196,11 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
         current=tracker.capture(packet ? canvas : video);
         if (!current) {clear();return [];}
         current.time=now;
+        const prior=history[history.length-1];
+        if (trackPosition && prior && now-prior.time<360 && prior.w===current.w && prior.h===current.h) {
+          const change=tracker.compare(prior,current);
+          motion=change.ok ? {time:now,shift:change.motion,points:change.inliers} : null;
+        } else motion=null;
         history.push(current);
         if (history.length>26) history.shift();
         if (packet) dispatch({packet,stamp:current,time:now});
@@ -208,6 +215,7 @@ export function createPhotoReader(room, {trackPosition=false}={}) {
     } catch (error) {end('error',error.message);return [];}
   }
   return {room, update, learn, clear, stop:end, get state(){return state;},
+    get motion(){return motion && performance.now()-motion.time<400 ? {...motion} : null;},
     get pose(){return pose && performance.now()-pose.time<1000 ? {...pose} : null;},
     get diagnostics(){return {...diagnostics};}};
 }

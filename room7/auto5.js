@@ -1,4 +1,4 @@
-import {createPhotoReader} from './auto5-reader.js?v=auto5b';
+import {createPhotoReader} from './auto5-reader.js?v=auto5c';
 const $=id=>document.getElementById(id);
 const video=$('camera'), phone=$('phone'), status=$('status'), fix=$('fix');
 const ns='http://www.w3.org/2000/svg';
@@ -73,18 +73,24 @@ function stop(message='Камера выключена'){
   $('start').hidden=false;$('stop').hidden=true;
   $('screen').disabled=$('open').disabled=false;
   $('details').hidden=true;
+  $('motion').hidden=true;
   lastVideo=-1;position(null);labels([]);say(status,message);
 }
 function tick(){
   const now=performance.now();
   if(video.currentTime!==lastVideo){lastVideo=video.currentTime;lastFrame=now}
   if(!stream?.active || video.paused || video.readyState<2 || stream.getVideoTracks()[0]?.muted || now-lastFrame>1100){
+    $('motion').hidden=$('details').hidden=true;
     reader.clear();labels([]);position(null);say(status,'Ожидаем обновления видео…');return;
   }
   const hits=reader.update(video,now);
   const d=reader.diagnostics;
   if(reader.state==='error'){stop('Ошибка распознавания. '+d.error);return}
   const pose=reader.pose;
+  const movement=reader.motion;
+  $('motion').hidden=false;
+  say($('motion'),movement ? (movement.shift>.006?'Виден сдвиг изображения':'Кадр стабилен') :
+    'Видео идёт · движение пока не определено');
   labels(hits);position(pose);
   $('details').hidden=!d.scans;
   if(d.scans)say($('details'),video.videoWidth+'×'+video.videoHeight+' · кадров '+d.scans+
@@ -96,7 +102,7 @@ function tick(){
   else if(!d.scans)say(status,'Проверяем первые кадры…');
   else if(d.latency>=1000)say(status,'Обработка кадра заняла больше секунды. Положение устарело.');
   else if(d.features<19)say(status,'Камера работает. В кадре мало различимых деталей.');
-  else if(d.pairs<19)say(status,'Камера работает. Для положения нужно 19 пар с картой, пока их меньше.');
+  else if(d.pairs<19)say(status,'Кабинет пока не опознан. Не хватает совпадений с картой.');
   else if(!d.fits)say(status,'Есть похожие детали, но их расположение не совпало с 3D-картой.');
   else say(status,'Положение пока неоднозначно. Продолжаем проверку.');
 }
