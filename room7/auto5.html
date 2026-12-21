@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2311604a' d='M4 23C0 11 11 5 28 3c1 16-5 25-18 22l13-16L4 29z'/%3E%3C/svg%3E">
+<title>Кабинет № 5 · Автоматическое определение положения</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;color:#163e34;background:#eff3eb;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1120px,95%);margin:2.5vh auto}
+header,footer,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:normal clamp(27px,3vw,40px) Georgia;letter-spacing:-.7px;margin:0}
+header span{font-size:14px;font-weight:600;background:#dde9df;padding:7px 14px;border-radius:20px}
+.layout{display:grid;grid-template-columns:1.55fr 1fr;gap:14px;margin:18px 0 12px}
+section{border-radius:20px;background:white;border:1px solid #d5ded4;min-width:0;overflow:hidden}
+#view{position:relative;background:#112c24;display:grid;place-items:center;height:clamp(420px,68vh,750px);color:white}
+video,#labels{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
+#labels{pointer-events:none}
+#labels span{position:absolute;transform:translate(-50%,-100%);background:#d5f996;color:#113e2c;font-weight:700;border-radius:15px;padding:8px 14px;box-shadow:0 2px 6px #0005}
+#labels span:after{content:'';position:absolute;left:calc(50% - 6px);bottom:-12px;border:6px solid transparent;border-top-color:#d5f996}
+#start{position:relative;text-align:center;padding:22px;max-width:490px}
+h2{font-size:21px;margin:0 0 8px}p{margin:5px 0 14px}
+#start p{color:#d7e5df}.actions{justify-content:center}
+button{border:none;border-radius:24px;padding:13px 20px;font:bold 16px system-ui;color:#123629;background:#d4ed9d;cursor:pointer}
+#screen{background:#e2eee7}button:disabled{opacity:.55}
+#status{padding:14px 18px;font-weight:600;margin:0}
+aside{padding:17px 18px 0}#map{display:block;width:100%;height:clamp(350px,58vh,660px)}
+#map text{font:600 16px system-ui;fill:#274f41;text-anchor:middle}
+#fix{background:#edf3ee;border-radius:12px;padding:12px;font-size:15px;margin-top:8px}
+#fix[data-live=true]{background:#d9ecff;color:#194e7b}
+#stop{background:#e4ece4}footer{font-size:14px;color:#49655c}
+@media(max-width:750px){main{margin:9px auto}.layout{grid-template-columns:1fr;margin:9px 0;gap:9px}#view{height:55svh;min-height:290px}header span{font-size:12px}header{gap:4px}#map{height:34svh;min-height:275px}aside{padding:11px 15px}aside h2{font-size:18px}#start{padding:12px}#status{padding:10px}#fix{margin:0}footer{padding-bottom:18px}}
+</style>
+<main><header><h1>Кабинет № 5</h1><span>Автоматический режим · тест</span><button hidden id="stop">Остановить</button></header>
+<div class="layout"><section><div id="view"><video autoplay muted playsinline id="camera"></video><div id="labels"></div>
+<div id="start"><h2>Положение по видео</h2><p id="intro">Включите заднюю камеру и двигайтесь по кабинету. Положение и подписи появятся при совпадении с картой комнаты.</p>
+<div class="actions"><button id="open">Включить камеру</button><button id="screen" hidden>Окно телефона</button></div>
+<p id="info" hidden>Для показа с телефона на ПК нужна уже подключённая трансляция. Выберите окно с видео камеры без рамок и панелей.</p></div></div>
+<p id="status" role="status">Камера выключена</p></section>
+<section><aside><h2>План кабинета</h2><div id="fix">Синяя стрелка появится, когда удастся определить положение камеры.</div>
+<svg id="map" viewBox="0 0 370 510" role="img" aria-label="Окна сверху. Осина на левой стене, Пихта на правой. Вход из кабинета 7 снизу.">
+<defs><pattern id="grid" width="36" height="36" x="41" y="40" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" stroke="#dce8df" fill="none"/></pattern>
+<clipPath id="bounds"><rect x="41" y="40" width="288" height="428"/></clipPath></defs>
+<rect x="41" y="40" width="288" height="428" fill="url(#grid)" stroke="#28594a" stroke-width="4"/>
+<path d="M97 40h67m65 0h66" stroke="#65aac5" stroke-width="9"/>
+<path d="M41 101v64M329 224v58M172 468h55" stroke="white" stroke-width="6"/>
+<path d="M41 101h64a64 64 0 0 1-64 64M329 224h-58a58 58 0 0 0 58 58" stroke="#6b8c81" fill="none"/>
+<text x="185" y="23">Окна</text><text x="185" y="497">Кабинет 7</text>
+<text transform="translate(21 222) rotate(-90)">Кабинет 4</text><text transform="translate(354 255) rotate(90)">Холл</text>
+<g id="anchors"></g><g clip-path="url(#bounds)"><g id="phone" visibility="hidden"><path d="M0 0L-46 -110H46Z" fill="#227cdd" opacity=".19"/><circle r="13" fill="#1664b7" stroke="white" stroke-width="3"/><path d="M0 -29L-9 -15H9Z" fill="#1664b7"/></g></g>
+</svg></aside></section></div>
+<footer>Обработка на этом устройстве. Видео не записывается. Положение приблизительное. При потере совпадения стрелка исчезает.</footer>
+</main><script type="module" src="auto5.js"></script></html>
